@@ -1146,11 +1146,13 @@ function buildMesActual() {
             </div>
             <table><thead><tr><th style="width:40%">Cuenta</th><th style="width:30%" class="tr">Saldo ($)</th><th style="width:20%" class="tc">Auto⬇</th><th style="width:10%" class="no-print"></th></tr></thead><tbody id="t-bancos"></tbody></table>
             <div id="panel-historial-ingresos" style="margin-top:16px;display:none;">
-              <h4 style="margin:0 0 8px;font-size:12px;color:#64748b;text-transform:uppercase;letter-spacing:.5px;">📋 Historial de Ingresos</h4>
+              <h4 id="hist-ing-titulo" onclick="toggleHistorialIngresos()" title="Mostrar / ocultar" style="margin:0 0 8px;font-size:12px;color:#64748b;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;display:flex;align-items:center;gap:6px;"><span id="hist-ing-flecha" style="display:inline-block;width:12px;font-size:10px;">▶</span><span>📋 Historial de Ingresos</span><span id="hist-ing-cant" style="font-weight:normal;color:#94a3b8;"></span></h4>
+              <div id="wrap-historial-ingresos" style="display:none;">
               <table style="font-size:12px;width:100%;border-collapse:collapse;">
                 <thead><tr style="background:#f0fdf4;"><th style="padding:6px 8px;text-align:left;color:#166534;">Fecha</th><th style="padding:6px 8px;text-align:left;color:#166534;">Cuenta</th><th style="padding:6px 8px;text-align:left;color:#166534;">Descripción</th><th style="padding:6px 8px;text-align:right;color:#166534;">Monto</th><th style="padding:6px 8px;" class="no-print"></th></tr></thead>
                 <tbody id="t-ingresos"></tbody>
               </table>
+              </div>
             </div>
           </div>
           <!-- Modal Editar Saldo -->
@@ -1385,6 +1387,8 @@ function render() {
         tI.innerHTML = '';
         if(listaIngresos.length) {
             panelHist.style.display = 'block';
+            const cantHist = document.getElementById('hist-ing-cant');
+            if(cantHist) cantHist.textContent = '(' + listaIngresos.length + ')';
             [...listaIngresos].reverse().forEach(ing => {
                 const tr = document.createElement('tr');
                 tr.style.borderBottom = '1px solid #f0fdf4';
@@ -1795,6 +1799,16 @@ function calcDash() {
 function altaBanco(e) { e.preventDefault(); listaBancos.push({id:'b_'+Date.now(),nombre:vGet('banco-nombre'),saldo:nGet('banco-saldo'),autoDescontar:false}); guardar(); e.target.reset(); render(); }
 
 // ── Ingresar Fondos ──────────────────────────────────────────
+// Historial de Ingresos (pesos): arranca plegado; se abre/cierra tocando el título
+function toggleHistorialIngresos() {
+    const wrap = document.getElementById('wrap-historial-ingresos');
+    const flecha = document.getElementById('hist-ing-flecha');
+    if(!wrap) return;
+    const abrir = wrap.style.display === 'none';
+    wrap.style.display = abrir ? 'block' : 'none';
+    if(flecha) flecha.textContent = abrir ? '▼' : '▶';
+}
+
 function abrirModalIngreso() {
     const sel = document.getElementById('ing-cuenta');
     if(!sel) return;
@@ -5171,7 +5185,7 @@ function btnAyuda(ancla) {
     return `<button onclick="window.open('./instructivo.html#${ancla}','_blank','width=1100,height=750,resizable=yes,scrollbars=yes')" title="Ver ayuda" style="background:#f59e0b;border:none;color:#1e293b;border-radius:50%;width:20px;height:20px;font-size:10px;font-weight:800;cursor:pointer;padding:0;line-height:1;margin-left:8px;flex-shrink:0;vertical-align:middle;box-shadow:0 1px 4px rgba(0,0,0,0.3);" class="no-print">?</button>`;
 }
 
-const APP_VERSION = 'v3.8.62';
+const APP_VERSION = 'v3.8.63';
 const GDRIVE_CLIENT_ID='1049169592532-is5j1j4s1bmgrc9tsq48slrgul8fbj17.apps.googleusercontent.com';
 const GDRIVE_SCOPE='https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/gmail.readonly';
 const CF_DRIVE_FOLDER = 'ControlFinanciero';
