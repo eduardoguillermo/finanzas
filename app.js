@@ -1494,7 +1494,7 @@ function render() {
          tdComprobante(s, render),
          (()=>{ const td=el('td','tc no-print'); td.style.whiteSpace='nowrap';
                 const bDup=el('button','btn'); bDup.style.cssText='background:#f1f5f9;color:#334155;padding:3px 7px;font-size:11px;margin-right:3px;'; bDup.innerText='\u29c9'; bDup.title='Duplicar servicio';
-                bDup.onclick=()=>{ const copia=Object.assign({},clon(s),{id:'s_'+Date.now(),nombre:s.nombre+' (copia)',pagado:0,fPago:''}); listaServicios.push(copia); guardar(); render(); };
+                bDup.onclick=()=>{ const copia=Object.assign({},clon(s),{id:'s_'+Date.now(),nombre:s.nombre+' (copia)',pagado:0,fPago:'',pmcIds:[]}); listaServicios.push(copia); guardar(); render(); };
                 const bDel=el('button','btn-del'); bDel.innerText='\u2715'; bDel.onclick=()=>elimServicio(s.id);
                 td.appendChild(bDup); td.appendChild(bDel); return td; })()
         ].forEach(td=>tr.appendChild(td));
@@ -5185,7 +5185,7 @@ function btnAyuda(ancla) {
     return `<button onclick="window.open('./instructivo.html#${ancla}','_blank','width=1100,height=750,resizable=yes,scrollbars=yes')" title="Ver ayuda" style="background:#f59e0b;border:none;color:#1e293b;border-radius:50%;width:20px;height:20px;font-size:10px;font-weight:800;cursor:pointer;padding:0;line-height:1;margin-left:8px;flex-shrink:0;vertical-align:middle;box-shadow:0 1px 4px rgba(0,0,0,0.3);" class="no-print">?</button>`;
 }
 
-const APP_VERSION = 'v3.8.63';
+const APP_VERSION = 'v3.8.65';
 const GDRIVE_CLIENT_ID='1049169592532-is5j1j4s1bmgrc9tsq48slrgul8fbj17.apps.googleusercontent.com';
 const GDRIVE_SCOPE='https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/gmail.readonly';
 const CF_DRIVE_FOLDER = 'ControlFinanciero';
@@ -6334,7 +6334,7 @@ function limpiarCache() {
 //  Detección automática mails Santander
 // ════════════════════════════════════════════════════
 
-const CF_SANTANDER_QUERY = '(subject:(Pagaste OR "débito automático" OR "débito con tu") OR from:info@mercadopago.com OR (from:eduardo.bodega@gmail.com has:attachment)) newer_than:30d';
+const CF_SANTANDER_QUERY = '(subject:(Pagaste OR "débito automático" OR "débito con tu") OR from:info@mercadopago.com OR (from:eduardo.bodega@gmail.com has:attachment) OR subject:"Confirmación de Pago Automático") newer_than:30d';
 const CF_COMPROBANTE_REMITENTE = 'eduardo.bodega@gmail.com';
 
 function cfEsMovil() {
@@ -6390,6 +6390,28 @@ function cfGmailExtraerTexto(payload) {
         }
     }
     return '';
+}
+
+// ── Pagomiscuentas (pago automático) ──────────────────
+// En un reenvío manual, la fecha real es la del mail original, no la del reenvío.
+function cfFechaMailReenviado(t) {
+    const m = /(?:Date|Fecha|Enviado el):\s*(?:[^\s\d,]+,?\s+)?(?:(\d{1,2})(?:\s+de)?\s+([a-z]{3})[a-z]*\.?(?:\s+de)?,?\s+(\d{4})|([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4}))/i.exec(t);
+    if (!m) return '';
+    const meses = { ene:1, jan:1, feb:2, mar:3, abr:4, apr:4, may:5, jun:6, jul:7, ago:8, aug:8, sep:9, set:9, oct:10, nov:11, dic:12, dec:12 };
+    const dia = m[1] || m[5], mes = meses[(m[2] || m[4]).toLowerCase()], anio = m[3] || m[6];
+    return mes ? `${anio}-${String(mes).padStart(2,'0')}-${String(dia).padStart(2,'0')}` : '';
+}
+
+function cfParsearMailPagomiscuentas(texto) {
+    if (!texto) return null;
+    const t = texto.replace(/&nbsp;/gi, ' ').replace(/&oacute;/gi, 'ó').replace(/&aacute;/gi, 'á').replace(/&eacute;/gi, 'é').replace(/\*/g, '').replace(/\s+/g, ' ');
+    if (!/pagomiscuentas/i.test(t) || !/Pago Autom\S*?tico, se ha realizado con \S*?xito/i.test(t)) return null;
+    const rEmpresa = /Empresa:\s*(.+?)\s*Identificaci\S*?n:\s*(\S+)/i.exec(t);
+    const rMonto = /Importe:\s*\$\s?([\d.,]+)/i.exec(t);
+    const comercio = rEmpresa ? rEmpresa[1].trim() : '';
+    return { moneda: 'ARS', monto: rMonto ? parseFloat(rMonto[1].replace(/\./g, '').replace(',', '.')) : null,
+        comercio, fecha: cfFechaMailReenviado(t), hora: '', cuotas: null, tarjeta: '', tipo_tarjeta: '', tipo: 'gasto',
+        origen: 'Pagomiscuentas', pmcClave: rEmpresa ? comercio.toUpperCase() + '|' + rEmpresa[2] : '' };
 }
 
 function cfParsearMailSantander(texto) {
@@ -6509,7 +6531,7 @@ async function cfGmailBuscarGastos(token) {
         if (cfGmailIsProcessed(msg.id)) continue;
         const det = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${msg.id}?format=full`, { headers: { Authorization: 'Bearer ' + token } }).then(r => r.json());
         const texto = cfGmailExtraerTexto(det.payload);
-        let datos = cfParsearMailSantander(texto) || cfParsearMailMercadoPago(texto) || cfParsearMailMercadoPagoTransferencia(texto);
+        let datos = cfParsearMailPagomiscuentas(texto) || cfParsearMailSantander(texto) || cfParsearMailMercadoPago(texto) || cfParsearMailMercadoPagoTransferencia(texto);
 
         // Sin match de texto: si es un reenvío tuyo con adjunto, tratarlo como comprobante manual
         if (!datos) {
@@ -6542,7 +6564,27 @@ async function cfGmailBuscarGastos(token) {
     return gastos;
 }
 
+// Sugerencia para Pagomiscuentas: el servicio vinculado a ese número; si no hay, por nombre solo cuando no hay dudas
+function cfServicioPagomiscuentas(datos, lista) {
+    const vinculado = lista.find(s => (s.pmcIds || []).includes(datos.pmcClave));
+    if (vinculado) return vinculado;
+    const limpiar = x => (x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const empresa = limpiar(datos.comercio);
+    const candidatos = lista.filter(s => {
+        const n = limpiar(s.nombre);
+        return (empresa.length >= 4 && n.includes(empresa.substring(0, 8))) || (n.length >= 4 && empresa.includes(n.substring(0, 8)));
+    });
+    if (candidatos.length !== 1) return null;
+    // Ya vinculado a otro número de la misma empresa: es otra línea
+    const prefijo = datos.pmcClave.split('|')[0] + '|';
+    return (candidatos[0].pmcIds || []).some(k => k.startsWith(prefijo)) ? null : candidatos[0];
+}
+
 function cfGmailYaRegistrado(datos) {
+    if (datos.pmcClave) {
+        return listaServicios.some(s => (s.pmcIds || []).includes(datos.pmcClave)
+            && Math.abs((s.pagado || 0) - (datos.monto || 0)) < 0.01 && s.fPago === datos.fecha);
+    }
     const needle = (datos.comercio || '').toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 10);
     const fecha  = datos.fecha || '';
     const monto  = datos.monto || 0;
@@ -6580,8 +6622,10 @@ function cfGmailMostrarSiguiente() {
         if (cfGmailIdx < cfGmailQueue.length) setTimeout(cfGmailMostrarSiguiente, 200);
         return;
     }
-    const servicioMatch = cfBuscarServicioMatch(datos.comercio, datos.moneda === 'USD');
-    if (servicioMatch) {
+    const servicioMatch = datos.pmcClave
+        ? cfServicioPagomiscuentas(datos, listaServicios)
+        : cfBuscarServicioMatch(datos.comercio, datos.moneda === 'USD');
+    if (servicioMatch || (datos.pmcClave && listaServicios.length)) {
         cfAbrirModalPagoServicio(datos, servicioMatch);
     } else {
         cfAbrirModalGasto(datos);
@@ -6858,7 +6902,8 @@ function cfAbrirModalPagoServicio(datos, servicio) {
     overlay.id = 'cf-gmail-overlay';
     overlay.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;background:rgba(0,0,0,0.72);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;';
     const fechaHoy = cfFechaLocal();
-    const montoPago = datos.monto ? datos.monto.toFixed(2) : (servicio.presupuesto || 0).toFixed(2);
+    const montoPago = datos.monto ? datos.monto.toFixed(2) : (servicio?.presupuesto || 0).toFixed(2);
+    const infoServicio = s => `Presupuesto: $${(s.presupuesto||0).toLocaleString('es-AR')} · Pagado: $${(s.pagado||0).toLocaleString('es-AR')}${s.pagado > 0 ? ' — ⚠️ al asentar se reemplaza' : ''}`;
     overlay.innerHTML = `
     <div style="background:#1e293b;border-radius:14px;width:100%;max-width:420px;padding:20px 18px 24px;box-shadow:0 8px 40px rgba(0,0,0,0.6);color:#f1f5f9;">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;border-bottom:1px solid #334155;padding-bottom:12px;">
@@ -6867,8 +6912,13 @@ function cfAbrirModalPagoServicio(datos, servicio) {
             <span style="font-size:10px;background:#0f766e;color:white;padding:2px 7px;border-radius:20px;font-weight:600;">${datos.origen || 'Santander'}</span>
         </div>
         <div style="background:#0f172a;border-radius:8px;padding:10px 12px;margin-bottom:14px;border-left:3px solid #0f766e;">
+            ${datos.pmcClave ? `
+            <select id="cf-gm-srv-id" style="width:100%;padding:8px 10px;border:1.5px solid #334155;border-radius:8px;background:#0f172a;color:#f1f5f9;font-size:13px;font-weight:700;">
+                <option value="">— Elegí el servicio —</option>${listaServicios.map(s => `<option value="${s.id}" ${servicio && s.id === servicio.id ? 'selected' : ''}>${s.nombre} (pagado $${(s.pagado||0).toLocaleString('es-AR')})</option>`).join('')}
+            </select>
+            <div style="font-size:11px;color:#64748b;margin-top:4px;">Si el elegido ya tiene un pago cargado, se reemplaza. La app recordará esta elección.</div>` : `
             <div style="font-size:13px;font-weight:700;color:#f1f5f9;">${servicio.nombre}</div>
-            <div style="font-size:11px;color:#64748b;margin-top:2px;">Presupuesto: $${(servicio.presupuesto||0).toLocaleString('es-AR')} · Pagado: $${(servicio.pagado||0).toLocaleString('es-AR')}</div>
+            <div style="font-size:11px;color:#64748b;margin-top:2px;">${infoServicio(servicio)}</div>`}
         </div>
         <div style="display:flex;gap:8px;margin-bottom:11px;">
             <div style="flex:1;"><label style="font-size:11px;font-weight:600;color:#94a3b8;text-transform:uppercase;display:block;margin-bottom:4px;">Monto pagado</label>
@@ -6876,9 +6926,9 @@ function cfAbrirModalPagoServicio(datos, servicio) {
             <div style="flex:1;"><label style="font-size:11px;font-weight:600;color:#94a3b8;text-transform:uppercase;display:block;margin-bottom:4px;">Fecha de pago</label>
             <input type="date" id="cf-gm-srv-fecha" value="${datos.fecha || fechaHoy}" style="width:100%;padding:9px 11px;border:1.5px solid #334155;border-radius:8px;background:#0f172a;color:#f1f5f9;font-size:14px;box-sizing:border-box;"></div>
         </div>
-        <div style="font-size:11px;color:#64748b;margin-bottom:14px;">Comercio: <span style="color:#94a3b8;font-weight:600;">${datos.comercio}</span> · ${datos.tipo_tarjeta} terminada en ${datos.tarjeta}</div>
+        <div style="font-size:11px;color:#64748b;margin-bottom:14px;">Comercio: <span style="color:#94a3b8;font-weight:600;">${datos.comercio}</span>${datos.pmcClave ? ` · Identificación: <b style="color:#f1f5f9;">${datos.pmcClave.split('|')[1]}</b>` : ` · ${datos.tipo_tarjeta} terminada en ${datos.tarjeta}`}</div>
         <div style="display:flex;gap:8px;margin-bottom:8px;">
-            <button onclick="cfConfirmarPagoServicio('${servicio.id}')" style="flex:1;padding:12px;border-radius:10px;font-size:14px;font-weight:700;border:none;background:#0f766e;color:white;cursor:pointer;">✓ Asentar pago</button>
+            <button onclick="cfConfirmarPagoServicio('${servicio ? servicio.id : ''}')" style="flex:1;padding:12px;border-radius:10px;font-size:14px;font-weight:700;border:none;background:#0f766e;color:white;cursor:pointer;">✓ Asentar pago</button>
         </div>
         <div style="display:flex;gap:8px;">
             <button onclick="cfModalPagoACorriente()" style="flex:1;padding:10px;border-radius:10px;font-size:12px;font-weight:600;border:1.5px solid #334155;background:#0f172a;color:#94a3b8;cursor:pointer;">↩ Registrar como gasto corriente</button>
@@ -6893,12 +6943,21 @@ function cfConfirmarPagoServicio(servicioId) {
     const monto = parseFloat(document.getElementById('cf-gm-srv-monto').value);
     const fecha = document.getElementById('cf-gm-srv-fecha').value;
     if (isNaN(monto) || monto <= 0) { alert('El monto no es válido.'); return; }
+    const sel = document.getElementById('cf-gm-srv-id');
+    if (sel) servicioId = sel.value;
+    if (!servicioId) { alert('Elegí el servicio.'); return; }
     let s = listaServicios.find(x => x.id === servicioId);
     let esUSD = false;
     if (!s) { s = listaServiciosUSD.find(x => x.id === servicioId); esUSD = true; }
     if (!s) { alert('Servicio no encontrado.'); return; }
     s.pagado = monto;
     s.fPago  = fecha;
+    const clave = cfGmailDatosActual && cfGmailDatosActual.pmcClave;
+    if (clave) {
+        // Una clave pertenece a un solo servicio
+        listaServicios.forEach(x => { if (x.pmcIds) x.pmcIds = x.pmcIds.filter(k => k !== clave); });
+        s.pmcIds = [...(s.pmcIds || []), clave];
+    }
     guardar();
     if (esUSD) { if (typeof renderDolares === 'function') renderDolares(); }
     else { render(); }
